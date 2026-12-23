@@ -584,7 +584,17 @@ export default function App({ signInOutcome }: AppProps) {
             Pollinations quest #23942
           </a>
           . Verdicts come from a language model and a web search; they are a starting point for your own reading, not a
-          final word. <span className="footer-sign">GekkeTovie · MIT licence</span>
+          final word.{" "}
+          <span className="footer-sign">
+            <a href="https://github.com/GekkeTovie" target="_blank" rel="noopener noreferrer">
+              GekkeTovie
+            </a>{' '}
+            ·{' '}
+            <a href="https://tovie.it.com" target="_blank" rel="noopener noreferrer">
+              tovie.it.com
+            </a>{' '}
+            · MIT licence
+          </span>
         </p>
       </footer>
     </div>

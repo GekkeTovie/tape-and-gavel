@@ -13,7 +13,7 @@ Disputed, Unsupported or Not checkable — and shows the sources they leaned on.
 - **Try it:** https://tape-and-gavel.vercel.app
 - **Source:** https://github.com/GekkeTovie/tape-and-gavel
 - **Quest:** https://github.com/pollinations/pollinations/issues/23942
-- Built by [GekkeTovie](https://github.com/GekkeTovie). MIT licence.
+- Built by [GekkeTovie](https://github.com/GekkeTovie) · [tovie.it.com](https://tovie.it.com). MIT licence.
 
 ![Tape & Gavel on desktop: the specimen on the docket](docs/screenshots/desktop.jpg)
 
