@@ -8,6 +8,7 @@ import { segmentTranscript, transcriptStats } from './engine/transcript';
 import {
   extractClaims,
   gatherEvidence,
+  notEnoughEvidence,
   ruleOnClaim,
   type CheckedClaim,
   type Claim,
@@ -234,6 +235,11 @@ export default function App({ signInOutcome }: AppProps) {
           totals.searches += 1;
         }
         if (controller.signal.aborted) return;
+        if (runMode === 'evidence' && sources.length === 0) {
+          results.push(notEnoughEvidence(claim, searchNote));
+          setChecked([...results]);
+          continue;
+        }
         setStage({ kind: 'checking', current: i, total: extracted.claims.length, label: `Judge Marrow rules on Count ${i + 1}` });
         const ruled = await ruleOnClaim({
           token,
