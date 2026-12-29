@@ -90,8 +90,8 @@ Rough list-price sums (calculated, not measured against a live bill):
 - **A ten-minute recording:** transcription ≈ **$0.017**, plus the sitting above.
 
 The app makes one extraction call and then one evidence search and one ruling per claim, one
-after another. There are no hidden retries and no background calls. If a search fails, the ruling
-still happens and the card says the evidence search was unavailable.
+after another. There are no hidden retries and no background calls. If a search fails or returns
+no sources, no ruling is made: the card says **Not enough evidence** and shows why.
 
 ### Sign-in and payment
 
@@ -155,21 +155,22 @@ is attempted and reported, but is not required to pass.
 
 ## Tests
 
-- `npm test` — 26 unit tests (`vitest`): timestamp parsing and normalisation, transcript
+- `npm test` — 29 unit tests (`vitest`): timestamp parsing and normalisation, transcript
   segmentation (marked, unmarked, continuation lines, prose chunks), claim validation (drops,
-  dedupe, record-only time marks, six-claim cap), verdict enum, confidence clamping, source
-  whitelist, desk-check vs evidence-check behaviour, retry on bad JSON, Exa MCP parsing (plain
-  JSON and SSE), error codes and docket summary.
-- `npm run e2e` — 53 browser checks on the built app (see above).
+  dedupe, record-only time marks, quotes that are not in the record, six-claim cap), verdict
+  enum, confidence clamping, source whitelist, desk-check vs evidence-check behaviour, retry on
+  bad JSON, Exa MCP parsing (plain-text blocks, plain JSON and SSE), error codes and docket
+  summary.
+- `npm run e2e` — 58 browser checks on the built app (see above).
 
 ## Development status
 
 Checked on 2026-12-23 in this workspace:
 
 - `npm run typecheck` passes (TypeScript strict, project references).
-- `npm test` passes: 26 / 26 tests.
+- `npm test` passes: 29 / 29 tests.
 - `npm run build` passes (Vite production build).
-- `npm run e2e` passes: 53 / 53 checks, zero console errors and zero page errors at desktop and
+- `npm run e2e` passes: 58 / 58 checks, zero console errors and zero page errors at desktop and
   phone widths. Screenshots: [`docs/screenshots/desktop.jpg`](docs/screenshots/desktop.jpg),
   [`docs/screenshots/mobile.jpg`](docs/screenshots/mobile.jpg).
 - **Live signed-in flow was not tested** — there was no funded Pollinations key in the build
