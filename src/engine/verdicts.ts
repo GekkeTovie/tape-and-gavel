@@ -11,6 +11,7 @@ import { parseTimestamp, segmentsForPrompt } from './transcript';
 
 export const VERDICTS = ['Supported', 'Misleading', 'Disputed', 'Unsupported', 'Not checkable'] as const;
 export type Verdict = (typeof VERDICTS)[number];
+export type Outcome = Verdict | 'Not enough evidence';
 export type Confidence = 'low' | 'medium' | 'high';
 export const CONFIDENCES: Confidence[] = ['low', 'medium', 'high'];
 
@@ -30,7 +31,7 @@ export interface Source {
 }
 
 export interface CheckedClaim extends Claim {
-  verdict: Verdict;
+  verdict: Outcome;
   confidence: Confidence;
   reason: string;
   sources: Source[];
@@ -75,6 +76,10 @@ function asString(value: unknown, max = 2000): string {
   return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '';
 }
 
+function normaliseQuote(text: string): string {
+  return text.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/\s+/g, ' ').trim();
+}
+
 /**
  * Validate the Clerk's claims. Invalid entries are dropped; timestamps must come from the record.
  * Returns null when no usable claim remains (so chatJson retries once).
@@ -90,6 +95,7 @@ export function validateClaims(value: unknown, segments: Segment[]): Claim[] | n
   for (const segment of segments) {
     if (segment.timestamp !== null && segment.seconds !== null) allowed.set(segment.seconds, segment.timestamp);
   }
+  const recordText = normaliseQuote(segments.map((segment) => `${segment.speaker ? `${segment.speaker}: ` : ''}${segment.text}`).join(' '));
   const seen = new Set<string>();
   const claims: Claim[] = [];
   for (const item of rawList) {
@@ -98,6 +104,7 @@ export function validateClaims(value: unknown, segments: Segment[]): Claim[] | n
     const claim = asString(record.claim, 400);
     const quote = asString(record.quote, MAX_QUOTE_CHARS);
     if (claim.length < 8 || quote.length < 4) continue;
+    if (!recordText.includes(normaliseQuote(quote))) continue;
     const key = claim.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
     if (!key || seen.has(key)) continue;
     seen.add(key);
@@ -266,6 +273,22 @@ export async function gatherEvidence(
   }
 }
 
+export const NOT_ENOUGH_EVIDENCE_REASON =
+  'The Bailiff found no sources for this claim, so there is not enough evidence to rule on it.';
+
+/** An evidence check with no search results is not a ruling; the docket says so. */
+export function notEnoughEvidence(claim: Claim, searchNote?: string): CheckedClaim {
+  return {
+    ...claim,
+    verdict: 'Not enough evidence',
+    confidence: 'low',
+    reason: NOT_ENOUGH_EVIDENCE_REASON,
+    sources: [],
+    mode: 'evidence',
+    searchNote,
+  };
+}
+
 /** Rule on one claim. Citations are always filtered against the sources we were given. */
 export async function ruleOnClaim(options: {
   token?: string | null;
@@ -279,6 +302,9 @@ export async function ruleOnClaim(options: {
 }): Promise<{ checked: CheckedClaim; usage: ChatUsage }> {
   const { claim, segments, sources, mode } = options;
   const usableSources = mode === 'evidence' ? sources : [];
+  if (mode === 'evidence' && usableSources.length === 0) {
+    return { checked: notEnoughEvidence(claim, options.searchNote), usage: { promptTokens: 0, completionTokens: 0 } };
+  }
   const result = await chatJson<VerdictResult>({
     token: options.token,
     messages: judgeMessages({ claim, segments, sources: usableSources, mode }),
@@ -309,8 +335,13 @@ export interface DocketSummary {
 
 export function summariseDocket(claims: CheckedClaim[]): DocketSummary {
   const counts = Object.fromEntries(VERDICTS.map((verdict) => [verdict, 0])) as Record<Verdict, number>;
-  for (const claim of claims) counts[claim.verdict] += 1;
+  let insufficient = 0;
+  for (const claim of claims) {
+    if (claim.verdict === 'Not enough evidence') insufficient += 1;
+    else counts[claim.verdict] += 1;
+  }
   const parts = VERDICTS.filter((verdict) => counts[verdict] > 0).map((verdict) => `${counts[verdict]} ${verdict.toLowerCase()}`);
+  if (insufficient > 0) parts.push(`${insufficient} not enough evidence`);
   return {
     total: claims.length,
     counts,
@@ -318,7 +349,7 @@ export function summariseDocket(claims: CheckedClaim[]): DocketSummary {
   };
 }
 
-export function verdictTone(verdict: Verdict): string {
+export function verdictTone(verdict: Outcome): string {
   switch (verdict) {
     case 'Supported':
       return 'supported';
@@ -329,6 +360,7 @@ export function verdictTone(verdict: Verdict): string {
     case 'Unsupported':
       return 'unsupported';
     case 'Not checkable':
+    case 'Not enough evidence':
       return 'neutral';
   }
 }

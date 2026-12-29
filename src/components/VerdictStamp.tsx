@@ -1,6 +1,6 @@
-import { verdictTone, type Verdict } from '../engine/verdicts';
+import { verdictTone, type Outcome } from '../engine/verdicts';
 
-export function VerdictStamp({ verdict, pending = false }: { verdict?: Verdict; pending?: boolean }) {
+export function VerdictStamp({ verdict, pending = false }: { verdict?: Outcome; pending?: boolean }) {
   if (pending || !verdict) {
     return (
       <span className="stamp stamp-pending" aria-label="Awaiting ruling">

@@ -42,6 +42,7 @@ interface CheckedCardProps {
 
 function CheckedCard({ claim, index, segments }: CheckedCardProps) {
   const lineIndex = segmentIndexForTimestamp(segments, claim.timestamp);
+  const insufficient = claim.verdict === 'Not enough evidence';
   return (
     <article className={`docket-card tone-${verdictTone(claim.verdict)}`} id={`claim-${claim.id}`}>
       <div className="claim-head">
@@ -68,10 +69,10 @@ function CheckedCard({ claim, index, segments }: CheckedCardProps) {
         {claim.searchNote ? <p className="search-note">{claim.searchNote}</p> : null}
       </div>
       <div className="claim-foot">
-        <ConfidenceMeter confidence={claim.confidence} />
+        {insufficient ? null : <ConfidenceMeter confidence={claim.confidence} />}
         <EvidenceTags sources={claim.sources} />
       </div>
-      {claim.mode === 'evidence' && claim.sources.length === 0 ? (
+      {claim.mode === 'evidence' && claim.sources.length === 0 && !insufficient ? (
         <p className="search-note">The Bailiff found evidence, but the Judge did not lean on a specific source, so none is shown.</p>
       ) : null}
     </article>
