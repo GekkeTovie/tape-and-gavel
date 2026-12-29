@@ -88,15 +88,48 @@ const CLAIMS = [
   },
 ];
 
+// Exa web_search_exa returns plain text blocks, not JSON.
 const EVIDENCE = {
-  honey: [{ title: 'Smithsonian Magazine — Is honey really eternal?', url: 'https://www.si.edu/honey', text: 'Sealed honey in Egyptian tombs has been found edible.' }],
-  eiffel: [{ title: 'Britannica — Eiffel Tower', url: 'https://www.britannica.com/eiffel-tower', text: 'The iron tower expands in heat and can grow about 15 cm.' }],
-  lightning: [{ title: 'National Weather Service — Lightning myths', url: 'https://www.weather.gov/lightning', text: 'Tall structures are struck many times every year.' }],
+  honey: [
+    {
+      title: 'Smithsonian Magazine — Is honey really eternal?',
+      url: 'https://www.si.edu/honey',
+      highlights: ['Sealed honey in Egyptian tombs has been found edible.', 'Honey keeps for millennia when sealed.'],
+    },
+  ],
+  eiffel: [
+    {
+      title: 'Britannica — Eiffel Tower',
+      url: 'https://www.britannica.com/eiffel-tower',
+      highlights: ['The iron tower expands in heat and can grow about 15 cm.'],
+    },
+  ],
+  lightning: [
+    {
+      title: 'National Weather Service — Lightning myths',
+      url: 'https://www.weather.gov/lightning',
+      highlights: ['Tall structures are struck many times every year.'],
+    },
+  ],
   wall: [
-    { title: 'NASA — Great Wall of China from space', url: 'https://www.nasa.gov/great-wall', text: 'The wall is too narrow to be seen with the naked eye from orbit.' },
-    { title: 'Decoy result that the Judge should not cite', url: 'https://www.example.org/decoy', text: 'Not used in the ruling.' },
+    {
+      title: 'NASA — Great Wall of China from space',
+      url: 'https://www.nasa.gov/great-wall',
+      highlights: ['The wall is too narrow to be seen with the naked eye from orbit.'],
+    },
+    {
+      title: 'Decoy result that the Judge should not cite',
+      url: 'https://www.example.org/decoy',
+      highlights: ['Not used in the ruling.'],
+    },
   ],
 };
+
+function exaText(hits) {
+  return hits
+    .map((hit) => `Title: ${hit.title}\nURL: ${hit.url}\nHighlights:\n${hit.highlights.join('\n')}`)
+    .join('\n---\n');
+}
 
 const RULINGS = {
   honey: { verdict: 'Supported', confidence: 'high', reason: 'Sealed honey is famously long-lasting, and museum reports describe honey from Egyptian tombs that was still edible. The wording “more than three thousand years” fits those finds.', citedUrls: ['https://www.si.edu/honey', 'https://invented.example/hallucinated-link'] },
@@ -152,7 +185,7 @@ async function installSignedInStubs(context, { allowSearch = true } = {}) {
       const payload = {
         jsonrpc: '2.0',
         id: body?.id ?? 1,
-        result: { content: [{ type: 'text', text: JSON.stringify({ results: hits }) }] },
+        result: { content: [{ type: 'text', text: exaText(hits) }] },
       };
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload) });
     }
@@ -281,6 +314,57 @@ async function runDeskCheckFlow(browser) {
   await context.close();
 }
 
+async function runNoEvidenceFlow(browser) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const state = { chatCalls: 0, judgeCalls: 0, searchCalls: 0 };
+  await context.addInitScript(() => {
+    try {
+      sessionStorage.setItem(
+        'app_auth_v1',
+        JSON.stringify({ token: 'sk_e2e_demo', expiresAt: Date.now() + 3600_000, user: { name: 'Court Tester' } }),
+      );
+    } catch {
+      // ignore
+    }
+  });
+  await context.route('https://gen.pollinations.ai/**', async (route) => {
+    const request = route.request();
+    const url = request.url();
+    if (url.includes('/mcp/exa')) {
+      state.searchCalls += 1;
+      const body = request.postDataJSON();
+      const payload = { jsonrpc: '2.0', id: body?.id ?? 1, result: { content: [{ type: 'text', text: exaText([]) }] } };
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload) });
+    }
+    state.chatCalls += 1;
+    const body = request.postDataJSON();
+    const system = String(body?.messages?.[0]?.content ?? '');
+    if (!system.includes('Clerk Wren')) state.judgeCalls += 1;
+    const content = JSON.stringify({ claims: CLAIMS.slice(0, 2) });
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(chatEnvelope(content)) });
+  });
+  const page = await context.newPage();
+  const consoleErrors = [];
+  const pageErrors = [];
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') consoleErrors.push(msg.text());
+  });
+  page.on('pageerror', (err) => pageErrors.push(String(err)));
+  await page.goto(BASE, { waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: 'Open court', exact: true }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.docket-card:not(.docket-pending)').length === 2, null, { timeout: 20000 });
+  const stamps = await page.locator('.docket-card:not(.docket-pending) .stamp').allTextContents();
+  check('[no-evidence] cards say not enough evidence', stamps.join('|') === 'Not enough evidence|Not enough evidence', stamps.join('|'));
+  check('[no-evidence] judge is not called without sources', state.judgeCalls === 0 && state.chatCalls === 1, `chat=${state.chatCalls} judge=${state.judgeCalls}`);
+  check('[no-evidence] no confidence meter or source links', (await page.locator('.confidence').count()) === 0 && (await page.locator('.evidence-tags a').count()) === 0);
+  check('[no-evidence] zero console errors', consoleErrors.length === 0, consoleErrors.join(' | '));
+  check('[no-evidence] zero page errors', pageErrors.length === 0, pageErrors.join(' | '));
+  await page.locator('.docket-card:not(.docket-pending)').first().scrollIntoViewIfNeeded();
+  await page.waitForTimeout(150);
+  await page.screenshot({ path: resolve(shotsDir, '_no-evidence.jpg'), type: 'jpeg', quality: 55, fullPage: false });
+  await context.close();
+}
+
 async function runOAuthCheck(browser) {
   const context = await browser.newContext({ viewport: { width: 1024, height: 800 } });
   const page = await context.newPage();
@@ -344,6 +428,7 @@ async function main() {
     });
     await runOAuthCheck(browser);
     await runDeskCheckFlow(browser);
+    await runNoEvidenceFlow(browser);
     await runSignedInFlow(browser, 'desktop', { width: 1280, height: 900 }, 'desktop.jpg');
     await runSignedInFlow(browser, 'mobile', { width: 390, height: 844 }, 'mobile.jpg');
     await runLiveTrial(browser);
