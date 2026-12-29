@@ -385,6 +385,53 @@ export interface WebSearchHit {
   snippet?: string;
 }
 
+/** Parse Exa web_search_exa output: plain-text blocks (Title/URL/Highlights) or JSON results. */
+export function parseExaHits(text: string): WebSearchHit[] {
+  const parsed = parseJsonLoose<unknown>(text);
+  const list = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === 'object' && Array.isArray((parsed as Record<string, unknown>).results)
+      ? ((parsed as Record<string, unknown>).results as unknown[])
+      : [];
+  const jsonHits: WebSearchHit[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    const url = typeof r.url === 'string' ? r.url : '';
+    if (!url) continue;
+    const title = typeof r.title === 'string' ? r.title : url;
+    const snippet = typeof r.text === 'string' ? r.text.slice(0, 300) : typeof r.snippet === 'string' ? r.snippet.slice(0, 300) : undefined;
+    jsonHits.push(snippet === undefined ? { title, url } : { title, url, snippet });
+  }
+  if (jsonHits.length > 0) return jsonHits;
+
+  const blocks = text.replace(/\r\n/g, '\n').split(/\n---\n/);
+  const hits: WebSearchHit[] = [];
+  for (const block of blocks) {
+    let title = '';
+    let url = '';
+    const highlights: string[] = [];
+    let readingHighlights = false;
+    for (const line of block.split('\n')) {
+      const field = line.match(/^(Title|URL|Highlights):\s*(.*)$/i);
+      if (field) {
+        const name = field[1].toLowerCase();
+        const value = field[2].trim();
+        readingHighlights = name === 'highlights';
+        if (name === 'title') title = value;
+        else if (name === 'url') url = value;
+        else if (value) highlights.push(value);
+      } else if (readingHighlights && line.trim()) {
+        highlights.push(line.trim());
+      }
+    }
+    if (!url) continue;
+    const snippet = highlights.join(' ').replace(/\s+/g, ' ').trim().slice(0, 600);
+    hits.push(snippet ? { title: title || url, url, snippet } : { title: title || url, url });
+  }
+  return hits;
+}
+
 /** Call the hosted Exa MCP server (web_search_exa). Needs a key; costs about $0.007 per search. */
 export async function searchWeb(
   token: string | null | undefined,
@@ -435,20 +482,7 @@ export async function searchWeb(
     .join('\n')
     .trim();
   if (!text) return [];
-  const parsed = parseJsonLoose<unknown>(text);
-  const list = Array.isArray(parsed) ? parsed : parsed && typeof parsed === 'object' && Array.isArray((parsed as Record<string, unknown>).results) ? ((parsed as Record<string, unknown>).results as unknown[]) : [];
-  const hits: WebSearchHit[] = [];
-  for (const item of list) {
-    if (!item || typeof item !== 'object') continue;
-    const r = item as Record<string, unknown>;
-    const url = typeof r.url === 'string' ? r.url : '';
-    if (!url) continue;
-    const title = typeof r.title === 'string' ? r.title : url;
-    const snippet = typeof r.text === 'string' ? r.text.slice(0, 300) : typeof r.snippet === 'string' ? r.snippet.slice(0, 300) : undefined;
-    hits.push(snippet === undefined ? { title, url } : { title, url, snippet });
-    if (hits.length >= numResults) break;
-  }
-  return hits;
+  return parseExaHits(text).slice(0, numResults);
 }
 
 export function cosine(a: number[], b: number[]): number {
