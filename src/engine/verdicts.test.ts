@@ -69,19 +69,33 @@ describe('claim validation', () => {
   it('drops empty, duplicate and too-short entries and caps at six', () => {
     const many = Array.from({ length: 9 }, (_, i) => ({
       claim: `Checkable claim number ${i + 1} about the coast.`,
-      quote: `quote number ${i + 1}`,
+      quote: 'Good evening from the harbour studio',
       timestamp: null,
       whyItMatters: '',
     }));
     const withJunk = [
       { claim: '', quote: 'x' },
       { claim: 'short', quote: 'long enough quote' },
-      { claim: 'Checkable claim number 1 about the coast!', quote: 'duplicate' },
+      { claim: 'Checkable claim number 1 about the coast!', quote: 'Good evening from the harbour studio' },
       ...many,
     ];
     const claims = validateClaims({ claims: withJunk }, segments);
     expect(claims).toHaveLength(6);
     expect(new Set(claims!.map((c) => c.claim.toLowerCase())).size).toBe(6);
+  });
+
+  it('drops a quote that does not occur in the transcript', () => {
+    const claims = validateClaims(
+      {
+        claims: [
+          { claim: 'An invented quote that is not in the record.', quote: 'this never appears in the transcript', timestamp: null, whyItMatters: '' },
+          { claim: 'Honey found in Egyptian tombs is still edible.', quote: 'pots of honey in ancient Egyptian tombs', timestamp: '[00:16]', whyItMatters: '' },
+        ],
+      },
+      segments,
+    );
+    expect(claims).toHaveLength(1);
+    expect(claims![0].quote).toBe('pots of honey in ancient Egyptian tombs');
   });
 
   it('returns null when nothing usable remains', () => {
@@ -146,6 +160,29 @@ describe('verdicts', () => {
     expect(checked.verdict).toBe('Unsupported');
   });
 
+  it('says not enough evidence and skips the judge when evidence search finds nothing', async () => {
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      throw new Error('judge must not be called');
+    }) as unknown as typeof fetch;
+    const claim: Claim = { id: 'c1', claim: 'Honey never spoils.', quote: 'honey never spoils', timestamp: null, seconds: null, whyItMatters: '' };
+    const { checked, usage } = await ruleOnClaim({
+      token: 'sk_test',
+      claim,
+      segments,
+      sources: [],
+      mode: 'evidence',
+      searchNote: 'The search returned no results.',
+      fetchImpl,
+    });
+    expect(calls).toBe(0);
+    expect(checked.verdict).toBe('Not enough evidence');
+    expect(checked.reason.toLowerCase()).toContain('not enough evidence');
+    expect(checked.sources).toEqual([]);
+    expect(usage).toEqual({ promptTokens: 0, completionTokens: 0 });
+  });
+
   it('evidence check keeps only returned sources and sends them to the judge', async () => {
     const claim: Claim = { id: 'c1', claim: 'The Great Wall is visible from space.', quote: 'the Great Wall of China', timestamp: '01:08', seconds: 68, whyItMatters: '' };
     const sources: Source[] = [{ title: 'NASA', url: 'https://www.nasa.gov/wall', snippet: 'Not visible to the naked eye.' }];
@@ -193,7 +230,13 @@ describe('verdicts', () => {
     expect(summary.headline).toBe('The court finds 1 supported, 1 unsupported.');
     expect(summariseDocket([]).headline).toBe('No counts on the docket.');
     expect(verdictTone('Not checkable')).toBe('neutral');
+    expect(verdictTone('Not enough evidence')).toBe('neutral');
     expect(verdictTone('Misleading')).toBe('misleading');
+    const withNoEvidence = summariseDocket([
+      ...checked,
+      { ...base, id: 'c3', verdict: 'Not enough evidence', confidence: 'low', reason: 'r', sources: [], mode: 'evidence' },
+    ]);
+    expect(withNoEvidence.headline).toBe('The court finds 1 supported, 1 unsupported, 1 not enough evidence.');
   });
 });
 
@@ -207,6 +250,42 @@ describe('claim extraction and evidence gathering', () => {
     expect(result.claims).toHaveLength(1);
     expect(result.claims[0].timestamp).toBe('01:08');
     expect(result.usage).toEqual({ promptTokens: 100, completionTokens: 40 });
+  });
+
+  it('parses Exa plain-text blocks with Title, URL and Highlights and passes them to the judge', async () => {
+    const claim: Claim = { id: 'c1', claim: 'Honey never spoils.', quote: 'honey never spoils', timestamp: null, seconds: null, whyItMatters: '' };
+    const exaText = [
+      'Title: Smithsonian — Is honey eternal?',
+      'URL: https://www.si.edu/honey',
+      'Highlights:',
+      'Sealed honey in Egyptian tombs has been found edible.',
+      'Honey keeps for millennia when sealed.',
+      '---',
+      'Title: Britannica — Honey',
+      'URL: https://www.britannica.com/honey',
+      'Highlights:',
+      'Honey has low moisture and high acidity.',
+    ].join('\n');
+    const payload = {
+      jsonrpc: '2.0',
+      id: 1,
+      result: { content: [{ type: 'text', text: exaText }] },
+    };
+    const { sources } = await gatherEvidence('sk_test', claim, { fetchImpl: fakeFetch(200, payload) });
+    expect(sources).toEqual([
+      {
+        title: 'Smithsonian — Is honey eternal?',
+        url: 'https://www.si.edu/honey',
+        snippet: 'Sealed honey in Egyptian tombs has been found edible. Honey keeps for millennia when sealed.',
+      },
+      {
+        title: 'Britannica — Honey',
+        url: 'https://www.britannica.com/honey',
+        snippet: 'Honey has low moisture and high acidity.',
+      },
+    ]);
+    const messages = judgeMessages({ claim, segments, sources, mode: 'evidence' });
+    expect(messages[1].content).toContain('Excerpt: Sealed honey in Egyptian tombs has been found edible.');
   });
 
   it('parses Exa MCP replies (plain JSON and SSE) and reports a missing key softly', async () => {
